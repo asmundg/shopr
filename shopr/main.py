@@ -5,7 +5,6 @@ import json
 import logging
 import re
 import sys
-from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
@@ -25,10 +24,18 @@ logging.basicConfig(
     format='%(name)s: %(message)s'
 )
 logger = logging.getLogger("shopr:trelloClient")
+# httpx logs full request URLs at INFO, and those carry the Trello key and token.
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
 # Constants
 DEFAULT_SCORE = 1000.0
+K_FACTOR = 32
+# An item's steps shrink with each training until it has had this many.
+SETTLED = 8
+# A known item on the wrong side of more than this share of the other known
+# items has moved in the store, and starts over with full steps.
+MOVED_SHARE = 0.4
 UNSORTED_TAG = " [unsorted]"
 UNSORTED_RE = re.compile(r"\[unsorted\]")
 
@@ -52,6 +59,7 @@ STOPWORDS = {
     "jar", "jars", "bunch", "bunches", "pack", "packs", "package",
     "packages", "container", "containers", "bottle", "bottles",
     "of", "and", "the", "a", "an", "for", "with",
+    "stk", "pk", "x",
 }
 
 
@@ -61,11 +69,16 @@ STOPWORDS = {
 class Scores:
     """Learned position scores for shopping list items."""
 
-    def __init__(self, data: dict[str, float] | None = None):
-        """Build a store from a mapping of raw item name to score."""
-        self._entries: dict[str, tuple[str, float]] = {}
-        for name, score in (data or {}).items():
-            self.update(name, score)
+    def __init__(self, data: dict[str, Any] | None = None):
+        """Build a store from raw item names mapped to [score, trained].
+
+        A bare score, from a file without training counts, loads as settled.
+        """
+        self._entries: dict[str, tuple[str, float, int]] = {}
+        # Longest name first, so the plainest one wins when several share a key.
+        for name in sorted(data or {}, key=len, reverse=True):
+            entry = data[name]
+            self.update(name, *(entry if isinstance(entry, list) else [entry]))
 
     def __contains__(self, name: str) -> bool:
         """Whether this exact item has been trained on."""
@@ -76,15 +89,20 @@ class Scores:
         entry = self._entries.get(item_key(name))
         return DEFAULT_SCORE if entry is None else entry[1]
 
-    def update(self, name: str, score: float) -> None:
+    def trained(self, name: str) -> int:
+        """Trainings since the item was new or last moved, 0 if unknown."""
+        entry = self._entries.get(item_key(name))
+        return 0 if entry is None else entry[2]
+
+    def update(self, name: str, score: float, trained: int = SETTLED) -> None:
         """Record a score for an item."""
         key = item_key(name)
         if key:
-            self._entries[key] = (name, score)
+            self._entries[key] = (name, score, trained)
 
-    def as_dict(self) -> dict[str, float]:
-        """Serializable mapping of raw item name to score."""
-        return dict(self._entries.values())
+    def as_dict(self) -> dict[str, list[float]]:
+        """Serializable mapping of raw item name to [score, trained]."""
+        return {name: [score, n] for name, score, n in self._entries.values()}
 
 
 class Prefs:
@@ -189,7 +207,7 @@ def lookup_candidates(name: str) -> list[str]:
     # letter doesn't survive as its own candidate
     stripped = UNIT_RE.sub(" ", stripped)
     # Treat remaining punctuation as word separators
-    stripped = re.sub(r"[\d\(\),.\-/&:;%]", " ", stripped)
+    stripped = re.sub(r"[\d\(\),.\-/&:;%?]", " ", stripped)
     # Normalize whitespace
     stripped = re.sub(r"\s+", " ", stripped).strip()
 
@@ -447,46 +465,52 @@ def train(checklist: Checklist, old_scores: Scores) -> Scores:
     """
     logger.info(f"Training on {len(checklist.checkItems)} items")
 
-    # Create new scores dict from old scores
     scores = Scores(old_scores.as_dict())
-
-    # Create ELO ranking system
-    elo = EloRank()
-
-    # Snapshot starting ratings so every comparison in this round is judged
-    # against the same baseline, regardless of the items' iteration order.
     items = checklist.checkItems
-    starting_scores = {item_key(i.name): scores.lookup(i.name) for i in items}
-    deltas: defaultdict[str, float] = defaultdict(float)
 
-    # Process each unordered pair of items exactly once
-    for i, current in enumerate(items):
-        current_score = starting_scores[item_key(current.name)]
+    # Every comparison is judged against the scores from before this round, so
+    # the result does not depend on the items' iteration order.
+    start = {item_key(i.name): old_scores.lookup(i.name) for i in items}
+    trained = {item_key(i.name): old_scores.trained(i.name) for i in items}
 
-        for compare in items[i + 1:]:
-            # Same object
-            if current.pos == compare.pos:
+    # Find what moved in the store. New items have no real position yet, so
+    # they are no evidence either way.
+    known = [i for i in items if trained[item_key(i.name)]]
+    moved = set()
+    for item in known:
+        key = item_key(item.name)
+        others = [o for o in known if item_key(o.name) != key]
+        misplaced = sum(
+            (start[key] - start[item_key(o.name)]) * (item.pos - o.pos) < 0
+            for o in others
+        )
+        if misplaced > MOVED_SHARE * len(others):
+            logger.info(f"{item.name} has moved")
+            moved.add(key)
+    trained.update(dict.fromkeys(moved, 0))
+
+    for current in items:
+        key = item_key(current.name)
+        elo = EloRank(K_FACTOR / min(trained[key] + 1, SETTLED))
+        score = start[key]
+
+        for compare in items:
+            compare_key = item_key(compare.name)
+            if compare_key == key or current.pos == compare.pos:
+                continue
+            # An item still finding its place must not drag the ones it passes,
+            # which would leave behind everything missing from this list.
+            if trained[key] and not trained[compare_key]:
                 continue
 
             # Lower pos means earlier in sequence
-            compare_score = starting_scores[item_key(compare.name)]
-
-            current_expected = elo.get_expected(current_score, compare_score)
-            compare_expected = elo.get_expected(compare_score, current_score)
-
-            current_actual = 0 if current.pos < compare.pos else 1
-            compare_actual = 1 - current_actual
-
-            deltas[item_key(current.name)] += elo.update_rating(
-                current_expected, current_actual, 0.0
-            )
-            deltas[item_key(compare.name)] += elo.update_rating(
-                compare_expected, compare_actual, 0.0
+            score = elo.update_rating(
+                elo.get_expected(start[key], start[compare_key]),
+                1 if current.pos > compare.pos else 0,
+                score,
             )
 
-    for item in items:
-        key = item_key(item.name)
-        scores.update(item.name, starting_scores[key] + deltas[key])
+        scores.update(current.name, score, trained[key] + 1)
 
     return scores
 

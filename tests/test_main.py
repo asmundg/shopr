@@ -7,6 +7,7 @@ from pytest_httpx import HTTPXMock
 
 from shopr.main import (
     DEFAULT_SCORE,
+    SETTLED,
     Scores,
     item_key,
     lookup_candidates,
@@ -59,7 +60,7 @@ class TestScores:
         scores = Scores({"melk 2": 400.0})
         scores.update("melk 3", 450.0)
 
-        assert scores.as_dict() == {"melk 3": 450.0}
+        assert scores.as_dict() == {"melk 3": [450.0, SETTLED]}
 
     def test_variants_in_a_stored_file_collapse_to_one_rank(self) -> None:
         """Test that a file holding several names for one item yields one rank.
@@ -70,7 +71,10 @@ class TestScores:
         """
         scores = Scores({"melk 2": 100.0, "brod": 500.0, "melk 3": 900.0})
 
-        assert scores.as_dict() == {"melk 3": 900.0, "brod": 500.0}
+        assert scores.as_dict() == {
+            "melk 3": [900.0, SETTLED],
+            "brod": [500.0, SETTLED],
+        }
         assert scores.lookup("melk 2") == 900.0
         assert scores.lookup("melk") == 900.0
 
@@ -83,7 +87,9 @@ class TestScores:
         scores = Scores()
         scores.update("Frossen Koriander (2 poser)", 700.0)
 
-        assert scores.as_dict() == {"Frossen Koriander (2 poser)": 700.0}
+        assert scores.as_dict() == {
+            "Frossen Koriander (2 poser)": [700.0, SETTLED]
+        }
 
     def test_survives_a_normalization_change(self, monkeypatch) -> None:
         """Test that changing normalization re-derives instead of orphaning.
@@ -108,6 +114,21 @@ class TestScores:
         reloaded = Scores(saved)
         assert reloaded.lookup("Blabaer") == 250.0
         assert reloaded.lookup("2 Frosne Blabaer") == 250.0
+
+    def test_plainest_name_wins_when_stored_names_collapse(self) -> None:
+        """Test that the bare item's score survives a merge with its variants."""
+        scores = Scores({"Havremelk": 996.0, "havremelk 3 pk": 209.0})
+
+        assert scores.lookup("Havremelk x2") == 996.0
+
+    def test_training_count_survives_a_round_trip(self) -> None:
+        """Test that a stored file keeps how settled each item is."""
+        scores = Scores()
+        scores.update("milk", 500.0, 2)
+
+        reloaded = Scores(json.loads(json.dumps(scores.as_dict())))
+        assert reloaded.lookup("milk") == 500.0
+        assert reloaded.trained("milk") == 2
 
     def test_name_with_no_identifying_words_is_not_stored(self) -> None:
         """Test that a name that normalizes to nothing is ignored."""
@@ -199,6 +220,13 @@ class TestLookupCandidates:
         """Test that non-identifying descriptors are filtered out."""
         assert lookup_candidates("Fresh Basil") == ["basil"]
         assert lookup_candidates("Fresh Cilantro") == ["cilantro"]
+
+    @pytest.mark.parametrize(
+        "name", ["sitron 3 stk", "sitron 2 pk", "sitron x3", "sitron?"]
+    )
+    def test_strips_quantity_words(self, name: str) -> None:
+        """Test that how many to buy does not make it a different item."""
+        assert lookup_candidates(name) == lookup_candidates("sitron")
 
     def test_leaves_words_intact(self) -> None:
         """Test that common groceries survive stemming unchanged.
@@ -343,6 +371,95 @@ class TestTrain:
         assert "bread" not in old_scores
         # New scores should have bread
         assert "bread" in new_scores
+
+
+def ordered(names: list[str]) -> Checklist:
+    """Checklist holding the names in the given order."""
+    return Checklist(
+        id="c",
+        checkItems=[
+            ChecklistItem(id=name, idChecklist="c", name=name, pos=pos)
+            for pos, name in enumerate(names, start=1)
+        ],
+    )
+
+
+class TestTrainStepSize:
+    """How far one training may move an item."""
+
+    # Twenty settled items, 100 points apart: aaa at 0 up to ttt at 1900.
+    NAMES = [f"{chr(97 + i) * 3}" for i in range(20)]
+    STORE = {name: i * 100.0 for i, name in enumerate(NAMES)}
+
+    def shifts(self, names: list[str]) -> dict[str, float]:
+        """Score change per known item after training on names."""
+        before = Scores(self.STORE)
+        after = train(ordered(names), before)
+        return {n: after.lookup(n) - before.lookup(n) for n in self.NAMES}
+
+    def test_new_item_moves_further_than_settled_item(self) -> None:
+        """Test that steps shrink as an item gets trained."""
+        steps = []
+        for count in (1, 3, SETTLED, SETTLED * 5):
+            scores = Scores({"milk": [1000.0, count], "bread": [1000.0, count]})
+            after = train(ordered(["milk", "bread"]), scores)
+            steps.append(after.lookup("bread") - 1000.0)
+
+        assert steps == [8.0, 4.0, 2.0, 2.0]
+
+    def test_small_misplacement_keeps_small_steps(self) -> None:
+        """Test that swapping neighbours barely moves settled items."""
+        names = self.NAMES.copy()
+        names[4], names[5] = names[5], names[4]
+
+        assert max(abs(s) for s in self.shifts(names).values()) < 10
+
+    def test_relocated_item_takes_full_steps(self) -> None:
+        """Test that an item far from its old place moves a long way."""
+        names = self.NAMES.copy()
+        names.append(names.pop(2))
+
+        assert self.shifts(names)["ccc"] > 300
+
+    @pytest.mark.parametrize("group", [1, 4])
+    def test_relocated_items_do_not_drag_the_ones_they_pass(self, group) -> None:
+        """Test that settled items shift as if the movers were not listed."""
+        movers, stayed = self.NAMES[:group], self.NAMES[group:]
+
+        with_movers = self.shifts(stayed + movers)
+        without = self.shifts(stayed)
+        for name in stayed:
+            assert with_movers[name] == pytest.approx(without[name])
+
+    def test_new_items_do_not_drag_the_ones_they_follow(self) -> None:
+        """Test that unknown items at the end leave settled items alone."""
+        new = [f"new{c}" for c in "abcdefgh"]
+
+        assert self.shifts(self.NAMES + new) == pytest.approx(
+            self.shifts(self.NAMES)
+        )
+
+    def test_new_items_do_not_make_known_items_look_misplaced(self) -> None:
+        """Test that the arbitrary starting score is no evidence of a move."""
+        new = [f"new{c}" for c in "abcdefghijklmnopqrst"]
+        after = train(ordered(new + self.NAMES), Scores(self.STORE))
+
+        assert all(after.trained(name) > 1 for name in self.NAMES)
+
+    def test_relocated_shelf_works_its_way_to_the_new_place(self) -> None:
+        """Test that a dozen trainings undo most of a shelf move."""
+        names = self.NAMES[4:16] + self.NAMES[:4] + self.NAMES[16:]
+
+        def wrong_pairs(scores: Scores) -> int:
+            values = [scores.lookup(name) for name in names]
+            return sum(a > b for i, a in enumerate(values) for b in values[i:])
+
+        scores = Scores(self.STORE)
+        assert wrong_pairs(scores) == 48
+        for _ in range(12):
+            scores = train(ordered(names), scores)
+
+        assert wrong_pairs(scores) < 12
 
 
 @pytest.fixture
