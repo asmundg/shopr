@@ -4,7 +4,7 @@
 class EloRank:
     """Simple ELO ranking system."""
 
-    def __init__(self, k_factor: int = 32):
+    def __init__(self, k_factor: float = 32):
         """Initialize ELO ranking system.
 
         Args:

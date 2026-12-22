@@ -82,3 +82,9 @@ python shopr.py --list-ids
 3. Add recipe cards to the selected list and mark a card with the `populate` label to create a shopping list from recipes
 
 The application learns from your manual ordering and applies that knowledge to automatically sort future lists.
+
+Each training moves an item less than the one before, so the order settles. When a known item turns up on the wrong side of
+more than 40% of the other known items on the list, shopr takes it as moved in the store and lets it move freely again. New
+and moved items do not affect the scores of the items they pass.
+
+Scores are stored in `scores.json` as `{"item name": [score, times trained]}`.
