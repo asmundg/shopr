@@ -72,7 +72,7 @@ python shopr.py --list-ids
 ### Run as a service
 
 Each run handles the labelled cards once and exits. `shopr.service` repeats it every 10 seconds and starts it at boot. It
-expects the repo in `/home/azureuser/shopr` and uv from snap, in `/snap/bin`.
+expects the repo in `/home/azureuser/shopr` and uv from the `astral-uv` snap.
 
 Stop any other loop that runs shopr first, and let its round finish. Two copies overwrite each other's `scores.json`.
 

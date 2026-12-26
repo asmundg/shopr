@@ -13,7 +13,9 @@ Type=exec
 User=azureuser
 WorkingDirectory=/home/azureuser/shopr
 EnvironmentFile=/etc/shopr.env
-ExecStart=/snap/bin/uv run python shopr.py
+# /snap/bin/uv would move the round into the login session's cgroup, where the
+# last SSH logout kills it.
+ExecStart=/snap/astral-uv/current/bin/uv run python shopr.py
 Restart=always
 RestartSec=10
 # Keep shopr's own output, and drop systemd's start and stop lines for each round.
