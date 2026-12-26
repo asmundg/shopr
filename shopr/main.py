@@ -523,8 +523,7 @@ async def main() -> None:
         logger.error("Error: .trello.json not found")
         sys.exit(1)
 
-    prefs_data = json.loads(prefs_path.read_text())
-    prefs = Prefs(prefs_data)
+    prefs = Prefs(json.loads(prefs_path.read_text()))
 
     # Create client
     client = create_client(prefs)

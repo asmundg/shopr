@@ -8,10 +8,12 @@ After=network-online.target
 StartLimitIntervalSec=0
 
 [Service]
+# Fail the start when uv is missing, instead of retrying in silence.
+Type=exec
 User=azureuser
 WorkingDirectory=/home/azureuser/shopr
 EnvironmentFile=/etc/shopr.env
-ExecStart=/home/azureuser/.local/bin/uv run python shopr.py
+ExecStart=/snap/bin/uv run python shopr.py
 Restart=always
 RestartSec=10
 # Keep shopr's own output, and drop systemd's start and stop lines for each round.

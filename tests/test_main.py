@@ -2,8 +2,12 @@
 
 import json
 
+import httpx
 import pytest
+import sentry_sdk
 from pytest_httpx import HTTPXMock
+from sentry_sdk.envelope import Envelope
+from sentry_sdk.transport import Transport
 
 from shopr.main import (
     DEFAULT_SCORE,
@@ -11,6 +15,7 @@ from shopr.main import (
     Scores,
     item_key,
     lookup_candidates,
+    main,
     train,
     get_train_set,
     order_list,
@@ -516,11 +521,11 @@ class TestGetTrainSet:
         )
 
         httpx_mock.add_response(
-            url=f"{ROOT}/1/boards/board123/cards?key=test_key&token=test_token",
+            url=f"{ROOT}/1/boards/board123/cards",
             json=[card_with_label.model_dump(), card_without_label.model_dump()],
         )
         httpx_mock.add_response(
-            url=f"{ROOT}/1/checklists/checklist1?key=test_key&token=test_token",
+            url=f"{ROOT}/1/checklists/checklist1",
             json=checklist.model_dump(),
         )
 
@@ -545,7 +550,7 @@ class TestGetTrainSet:
         )
 
         httpx_mock.add_response(
-            url=f"{ROOT}/1/boards/board123/cards?key=test_key&token=test_token",
+            url=f"{ROOT}/1/boards/board123/cards",
             json=[card.model_dump()],
         )
 
@@ -583,29 +588,29 @@ class TestOrderList:
         )
 
         httpx_mock.add_response(
-            url=f"{ROOT}/1/boards/board123/cards?key=test_key&token=test_token",
+            url=f"{ROOT}/1/boards/board123/cards",
             json=[card.model_dump()],
         )
         httpx_mock.add_response(
-            url=f"{ROOT}/1/checklists/checklist1?key=test_key&token=test_token",
+            url=f"{ROOT}/1/checklists/checklist1",
             json=checklist.model_dump(),
         )
         httpx_mock.add_response(
-            url=f"{ROOT}/1/cards/card1/checklist/checklist1/checkItem/item1?key=test_key&token=test_token",
+            url=f"{ROOT}/1/cards/card1/checklist/checklist1/checkItem/item1",
             method="PUT",
             json={"id": "item1"},
         )
         httpx_mock.add_response(
-            url=f"{ROOT}/1/cards/card1/checklist/checklist1/checkItem/item2?key=test_key&token=test_token",
+            url=f"{ROOT}/1/cards/card1/checklist/checklist1/checkItem/item2",
             method="PUT",
             json={"id": "item2"},
         )
         httpx_mock.add_response(
-            url=f"{ROOT}/1/cards/card1?key=test_key&token=test_token",
+            url=f"{ROOT}/1/cards/card1",
             json=card.model_dump(),
         )
         httpx_mock.add_response(
-            url=f"{ROOT}/1/cards/card1/idLabels/l1?key=test_key&token=test_token",
+            url=f"{ROOT}/1/cards/card1/idLabels/l1",
             method="DELETE",
             json={},
         )
@@ -642,24 +647,24 @@ class TestOrderList:
         )
 
         httpx_mock.add_response(
-            url=f"{ROOT}/1/boards/board123/cards?key=test_key&token=test_token",
+            url=f"{ROOT}/1/boards/board123/cards",
             json=[card.model_dump()],
         )
         httpx_mock.add_response(
-            url=f"{ROOT}/1/checklists/checklist1?key=test_key&token=test_token",
+            url=f"{ROOT}/1/checklists/checklist1",
             json=checklist.model_dump(),
         )
         httpx_mock.add_response(
-            url=f"{ROOT}/1/cards/card1/checklist/checklist1/checkItem/item1?key=test_key&token=test_token",
+            url=f"{ROOT}/1/cards/card1/checklist/checklist1/checkItem/item1",
             method="PUT",
             json={"id": "item1"},
         )
         httpx_mock.add_response(
-            url=f"{ROOT}/1/cards/card1?key=test_key&token=test_token",
+            url=f"{ROOT}/1/cards/card1",
             json=card.model_dump(),
         )
         httpx_mock.add_response(
-            url=f"{ROOT}/1/cards/card1/idLabels/l1?key=test_key&token=test_token",
+            url=f"{ROOT}/1/cards/card1/idLabels/l1",
             method="DELETE",
             json={},
         )
@@ -711,43 +716,43 @@ class TestPopulateShoppingList:
         new_item2 = ChecklistItem(id="new_item2", idChecklist="target_checklist", name="Tomatoes", pos=2)
 
         httpx_mock.add_response(
-            url=f"{ROOT}/1/boards/board123/cards?key=test_key&token=test_token",
+            url=f"{ROOT}/1/boards/board123/cards",
             json=[populate_card.model_dump()],
         )
         httpx_mock.add_response(
-            url=f"{ROOT}/1/lists/selected123/cards?key=test_key&token=test_token",
+            url=f"{ROOT}/1/lists/selected123/cards",
             json=[recipe_card.model_dump()],
         )
         httpx_mock.add_response(
-            url=f"{ROOT}/1/checklists/recipe_checklist?key=test_key&token=test_token",
+            url=f"{ROOT}/1/checklists/recipe_checklist",
             json=recipe_checklist.model_dump(),
         )
         httpx_mock.add_response(
-            url=f"{ROOT}/1/checklists/target_checklist/checkItems?key=test_key&token=test_token",
+            url=f"{ROOT}/1/checklists/target_checklist/checkItems",
             method="POST",
             json=new_item1.model_dump(),
         )
         httpx_mock.add_response(
-            url=f"{ROOT}/1/checklists/target_checklist/checkItems?key=test_key&token=test_token",
+            url=f"{ROOT}/1/checklists/target_checklist/checkItems",
             method="POST",
             json=new_item2.model_dump(),
         )
         # Mock getting checklist again for resetting checkmarks
         httpx_mock.add_response(
-            url=f"{ROOT}/1/checklists/recipe_checklist?key=test_key&token=test_token",
+            url=f"{ROOT}/1/checklists/recipe_checklist",
             json=recipe_checklist.model_dump(),
         )
         httpx_mock.add_response(
-            url=f"{ROOT}/1/cards/recipe1?key=test_key&token=test_token",
+            url=f"{ROOT}/1/cards/recipe1",
             method="PUT",
             json={"id": "recipe1"},
         )
         httpx_mock.add_response(
-            url=f"{ROOT}/1/cards/populate_card?key=test_key&token=test_token",
+            url=f"{ROOT}/1/cards/populate_card",
             json=populate_card.model_dump(),
         )
         httpx_mock.add_response(
-            url=f"{ROOT}/1/cards/populate_card/idLabels/l1?key=test_key&token=test_token",
+            url=f"{ROOT}/1/cards/populate_card/idLabels/l1",
             method="DELETE",
             json={},
         )
@@ -807,51 +812,51 @@ class TestPopulateShoppingList:
         new_item = ChecklistItem(id="new_item", idChecklist="target_checklist", name="milk 2", pos=1)
 
         httpx_mock.add_response(
-            url=f"{ROOT}/1/boards/board123/cards?key=test_key&token=test_token",
+            url=f"{ROOT}/1/boards/board123/cards",
             json=[populate_card.model_dump()],
         )
         httpx_mock.add_response(
-            url=f"{ROOT}/1/lists/selected123/cards?key=test_key&token=test_token",
+            url=f"{ROOT}/1/lists/selected123/cards",
             json=[recipe1.model_dump(), recipe2.model_dump()],
         )
         httpx_mock.add_response(
-            url=f"{ROOT}/1/checklists/checklist1?key=test_key&token=test_token",
+            url=f"{ROOT}/1/checklists/checklist1",
             json=checklist1.model_dump(),
         )
         httpx_mock.add_response(
-            url=f"{ROOT}/1/checklists/checklist2?key=test_key&token=test_token",
+            url=f"{ROOT}/1/checklists/checklist2",
             json=checklist2.model_dump(),
         )
         httpx_mock.add_response(
-            url=f"{ROOT}/1/checklists/target_checklist/checkItems?key=test_key&token=test_token",
+            url=f"{ROOT}/1/checklists/target_checklist/checkItems",
             method="POST",
             json=new_item.model_dump(),
         )
         # Mock getting checklists again for resetting checkmarks
         httpx_mock.add_response(
-            url=f"{ROOT}/1/checklists/checklist1?key=test_key&token=test_token",
+            url=f"{ROOT}/1/checklists/checklist1",
             json=checklist1.model_dump(),
         )
         httpx_mock.add_response(
-            url=f"{ROOT}/1/checklists/checklist2?key=test_key&token=test_token",
+            url=f"{ROOT}/1/checklists/checklist2",
             json=checklist2.model_dump(),
         )
         httpx_mock.add_response(
-            url=f"{ROOT}/1/cards/recipe1?key=test_key&token=test_token",
+            url=f"{ROOT}/1/cards/recipe1",
             method="PUT",
             json={"id": "recipe1"},
         )
         httpx_mock.add_response(
-            url=f"{ROOT}/1/cards/recipe2?key=test_key&token=test_token",
+            url=f"{ROOT}/1/cards/recipe2",
             method="PUT",
             json={"id": "recipe2"},
         )
         httpx_mock.add_response(
-            url=f"{ROOT}/1/cards/populate_card?key=test_key&token=test_token",
+            url=f"{ROOT}/1/cards/populate_card",
             json=populate_card.model_dump(),
         )
         httpx_mock.add_response(
-            url=f"{ROOT}/1/cards/populate_card/idLabels/l1?key=test_key&token=test_token",
+            url=f"{ROOT}/1/cards/populate_card/idLabels/l1",
             method="DELETE",
             json={},
         )
@@ -911,51 +916,51 @@ class TestPopulateShoppingList:
         new_item = ChecklistItem(id="new_item", idChecklist="target_checklist", name="eggs 3", pos=1)
 
         httpx_mock.add_response(
-            url=f"{ROOT}/1/boards/board123/cards?key=test_key&token=test_token",
+            url=f"{ROOT}/1/boards/board123/cards",
             json=[populate_card.model_dump()],
         )
         httpx_mock.add_response(
-            url=f"{ROOT}/1/lists/selected123/cards?key=test_key&token=test_token",
+            url=f"{ROOT}/1/lists/selected123/cards",
             json=[recipe1.model_dump(), recipe2.model_dump()],
         )
         httpx_mock.add_response(
-            url=f"{ROOT}/1/checklists/checklist1?key=test_key&token=test_token",
+            url=f"{ROOT}/1/checklists/checklist1",
             json=checklist1.model_dump(),
         )
         httpx_mock.add_response(
-            url=f"{ROOT}/1/checklists/checklist2?key=test_key&token=test_token",
+            url=f"{ROOT}/1/checklists/checklist2",
             json=checklist2.model_dump(),
         )
         httpx_mock.add_response(
-            url=f"{ROOT}/1/checklists/target_checklist/checkItems?key=test_key&token=test_token",
+            url=f"{ROOT}/1/checklists/target_checklist/checkItems",
             method="POST",
             json=new_item.model_dump(),
         )
         # Mock getting checklists again for resetting checkmarks
         httpx_mock.add_response(
-            url=f"{ROOT}/1/checklists/checklist1?key=test_key&token=test_token",
+            url=f"{ROOT}/1/checklists/checklist1",
             json=checklist1.model_dump(),
         )
         httpx_mock.add_response(
-            url=f"{ROOT}/1/checklists/checklist2?key=test_key&token=test_token",
+            url=f"{ROOT}/1/checklists/checklist2",
             json=checklist2.model_dump(),
         )
         httpx_mock.add_response(
-            url=f"{ROOT}/1/cards/recipe1?key=test_key&token=test_token",
+            url=f"{ROOT}/1/cards/recipe1",
             method="PUT",
             json={"id": "recipe1"},
         )
         httpx_mock.add_response(
-            url=f"{ROOT}/1/cards/recipe2?key=test_key&token=test_token",
+            url=f"{ROOT}/1/cards/recipe2",
             method="PUT",
             json={"id": "recipe2"},
         )
         httpx_mock.add_response(
-            url=f"{ROOT}/1/cards/populate_card?key=test_key&token=test_token",
+            url=f"{ROOT}/1/cards/populate_card",
             json=populate_card.model_dump(),
         )
         httpx_mock.add_response(
-            url=f"{ROOT}/1/cards/populate_card/idLabels/l1?key=test_key&token=test_token",
+            url=f"{ROOT}/1/cards/populate_card/idLabels/l1",
             method="DELETE",
             json={},
         )
@@ -986,24 +991,24 @@ class TestPopulateShoppingList:
         new_checklist = Checklist(id="new_checklist", name="Shopping List", checkItems=[])
 
         httpx_mock.add_response(
-            url=f"{ROOT}/1/boards/board123/cards?key=test_key&token=test_token",
+            url=f"{ROOT}/1/boards/board123/cards",
             json=[populate_card.model_dump()],
         )
         httpx_mock.add_response(
-            url=f"{ROOT}/1/lists/selected123/cards?key=test_key&token=test_token",
+            url=f"{ROOT}/1/lists/selected123/cards",
             json=[],  # No recipes
         )
         httpx_mock.add_response(
-            url=f"{ROOT}/1/cards/populate_card/checklists?key=test_key&token=test_token",
+            url=f"{ROOT}/1/cards/populate_card/checklists",
             method="POST",
             json=new_checklist.model_dump(),
         )
         httpx_mock.add_response(
-            url=f"{ROOT}/1/cards/populate_card?key=test_key&token=test_token",
+            url=f"{ROOT}/1/cards/populate_card",
             json=populate_card.model_dump(),
         )
         httpx_mock.add_response(
-            url=f"{ROOT}/1/cards/populate_card/idLabels/l1?key=test_key&token=test_token",
+            url=f"{ROOT}/1/cards/populate_card/idLabels/l1",
             method="DELETE",
             json={},
         )
@@ -1053,59 +1058,59 @@ class TestPopulateShoppingList:
 
         # Mock getting board cards
         httpx_mock.add_response(
-            url=f"{ROOT}/1/boards/board123/cards?key=test_key&token=test_token",
+            url=f"{ROOT}/1/boards/board123/cards",
             json=[populate_card.model_dump()],
         )
         # Mock getting selected recipes
         httpx_mock.add_response(
-            url=f"{ROOT}/1/lists/selected123/cards?key=test_key&token=test_token",
+            url=f"{ROOT}/1/lists/selected123/cards",
             json=[recipe_card.model_dump()],
         )
         # Mock getting recipe checklist (first time for gathering items)
         httpx_mock.add_response(
-            url=f"{ROOT}/1/checklists/recipe_checklist?key=test_key&token=test_token",
+            url=f"{ROOT}/1/checklists/recipe_checklist",
             json=recipe_checklist.model_dump(),
         )
         # Mock adding unchecked items to target checklist
         httpx_mock.add_response(
-            url=f"{ROOT}/1/checklists/target_checklist/checkItems?key=test_key&token=test_token",
+            url=f"{ROOT}/1/checklists/target_checklist/checkItems",
             method="POST",
             json=new_item1.model_dump(),
         )
         httpx_mock.add_response(
-            url=f"{ROOT}/1/checklists/target_checklist/checkItems?key=test_key&token=test_token",
+            url=f"{ROOT}/1/checklists/target_checklist/checkItems",
             method="POST",
             json=new_item2.model_dump(),
         )
         # Mock getting recipe checklist again (for resetting checkmarks)
         httpx_mock.add_response(
-            url=f"{ROOT}/1/checklists/recipe_checklist?key=test_key&token=test_token",
+            url=f"{ROOT}/1/checklists/recipe_checklist",
             json=recipe_checklist.model_dump(),
         )
         # Mock updating checked items to reset them
         httpx_mock.add_response(
-            url=f"{ROOT}/1/cards/recipe1/checklist/recipe_checklist/checkItem/i2?key=test_key&token=test_token",
+            url=f"{ROOT}/1/cards/recipe1/checklist/recipe_checklist/checkItem/i2",
             method="PUT",
             json={},
         )
         httpx_mock.add_response(
-            url=f"{ROOT}/1/cards/recipe1/checklist/recipe_checklist/checkItem/i4?key=test_key&token=test_token",
+            url=f"{ROOT}/1/cards/recipe1/checklist/recipe_checklist/checkItem/i4",
             method="PUT",
             json={},
         )
         # Mock moving card back to available list
         httpx_mock.add_response(
-            url=f"{ROOT}/1/cards/recipe1?key=test_key&token=test_token",
+            url=f"{ROOT}/1/cards/recipe1",
             method="PUT",
             json={"id": "recipe1"},
         )
         # Mock getting card and removing label
         httpx_mock.add_response(
-            url=f"{ROOT}/1/cards/populate_card?key=test_key&token=test_token",
+            url=f"{ROOT}/1/cards/populate_card",
             json=populate_card.model_dump(),
         )
         httpx_mock.add_response(
-            url=f"{ROOT}/1/cards/populate_card/idLabels/l1?key=test_key&token=test_token",
+            url=f"{ROOT}/1/cards/populate_card/idLabels/l1",
             method="DELETE",
             json={},
         )
@@ -1146,7 +1151,7 @@ class TestPopulateShoppingList:
         )
 
         httpx_mock.add_response(
-            url=f"{ROOT}/1/boards/board123/cards?key=test_key&token=test_token",
+            url=f"{ROOT}/1/boards/board123/cards",
             json=[card.model_dump()],
         )
 
@@ -1156,3 +1161,50 @@ class TestPopulateShoppingList:
         requests = httpx_mock.get_requests()
         assert len(requests) == 1
         assert "boards/board123/cards" in str(requests[0].url)
+
+
+@pytest.mark.parametrize("failure", ["status", "timeout"])
+async def test_failed_request_keeps_credentials_out_of_sentry(
+    failure: str, httpx_mock: HTTPXMock, tmp_path, monkeypatch
+):
+    """Sentry gets the error text, breadcrumbs and every frame's variables."""
+    (tmp_path / ".trello.json").write_text(
+        json.dumps(
+            {
+                "key": "SECRETKEY",
+                "token": "SECRETTOKEN",
+                "board": "board123",
+                "trainLabel": "t",
+                "orderLabel": "o",
+                "populateLabel": "p",
+                "availableList": "a",
+                "selectedList": "s",
+            }
+        )
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("sys.argv", ["shopr.py"])
+    if failure == "status":
+        httpx_mock.add_response(status_code=401)
+    else:
+        httpx_mock.add_exception(httpx.ReadTimeout("timed out"))
+
+    sent: list[str] = []
+
+    class Capture(Transport):
+        def capture_envelope(self, envelope: Envelope) -> None:
+            sent.extend(str(item.payload.json) for item in envelope.items)
+
+    with sentry_sdk.isolation_scope():
+        sentry_sdk.init(dsn="https://key@example.invalid/1", transport=Capture)
+        try:
+            with pytest.raises(httpx.HTTPError) as error:
+                await main()
+            sentry_sdk.capture_exception(error.value)
+        finally:
+            sentry_sdk.init()
+
+    authorization = httpx_mock.get_requests()[0].headers["Authorization"]
+    assert "SECRETKEY" in authorization and "SECRETTOKEN" in authorization
+    assert "HTTPStatusError" in sent[0] or "ReadTimeout" in sent[0]
+    assert "SECRET" not in sent[0]
