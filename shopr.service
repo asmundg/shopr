@@ -1,0 +1,22 @@
+# Runs shopr over and over, with a 10 second pause between rounds.
+# Install steps are in README.md.
+[Unit]
+Description=Sort the Trello shopping lists
+Wants=network-online.target
+After=network-online.target
+# Every round is a restart, so systemd must never give up on them.
+StartLimitIntervalSec=0
+
+[Service]
+User=azureuser
+WorkingDirectory=/home/azureuser/shopr
+EnvironmentFile=/etc/shopr.env
+ExecStart=/home/azureuser/.local/bin/uv run python shopr.py
+Restart=always
+RestartSec=10
+# Keep shopr's own output, and drop systemd's start and stop lines for each round.
+SyslogLevel=notice
+LogLevelMax=notice
+
+[Install]
+WantedBy=multi-user.target
