@@ -69,6 +69,24 @@ List all lists on your board (to get list IDs):
 python shopr.py --list-ids
 ```
 
+### Run as a service
+
+Each run handles the labelled cards once and exits. `shopr.service` repeats it every 10 seconds and starts it at boot. It
+expects the repo in `/home/azureuser/shopr` and uv from snap, in `/snap/bin`.
+
+Stop any other loop that runs shopr first, and let its round finish. Two copies overwrite each other's `scores.json`.
+
+```bash
+[ -e /etc/shopr.env ] || sudo install -m 600 /dev/null /etc/shopr.env
+sudoedit /etc/shopr.env   # SENTRY_DSN=your-sentry-dsn-here, or leave it empty
+sudo cp shopr.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now shopr
+journalctl -u shopr -f
+```
+
+`git pull` takes effect on the next round.
+
 ## Features
 
 - **Training**: Uses ELO ranking to learn item preferences based on checklist ordering

@@ -70,6 +70,13 @@ class TrelloClient:
         self.key = key
         self.token = token
 
+    def _authorize(self, request: httpx.Request) -> httpx.Request:
+        """Send the credentials in a header, since errors and logs quote the URL."""
+        request.headers["Authorization"] = (
+            f'OAuth oauth_consumer_key="{self.key}", oauth_token="{self.token}"'
+        )
+        return request
+
     async def _request(
         self,
         method: str,
@@ -78,13 +85,13 @@ class TrelloClient:
         data: Any = None,
     ) -> Any:
         """Make an HTTP request."""
-        all_params = {"key": self.key, "token": self.token, **(params or {})}
         async with httpx.AsyncClient() as client:
             response = await client.request(
                 method=method.upper(),
                 url=url,
-                params=all_params,
+                params=params,
                 json=data,
+                auth=self._authorize,
             )
             response.raise_for_status()
             return response.json()
